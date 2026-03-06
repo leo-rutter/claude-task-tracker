@@ -368,8 +368,71 @@
     .link-chip.slack  { background: rgba(208,30,90,.15);  color: #d06080; }
     .link-chip svg { width: 10px; height: 10px; flex-shrink: 0; }
 
-    .due-badge { font-size: 11px; color: var(--text3); }
+    .due-badge {
+      font-size: 11px; color: var(--text3); cursor: pointer;
+      border-radius: 4px; padding: 1px 4px; transition: background .12s, color .12s;
+    }
+    .due-badge:hover   { background: rgba(88,85,83,.2); color: var(--text2); }
     .due-badge.overdue { color: var(--accent); }
+    .due-badge.overdue:hover { background: var(--accent-soft); }
+
+    /* add-date chip — always visible */
+    .add-date-chip {
+      font-size: 10.5px; font-weight: 500; color: var(--text3);
+      padding: 1px 6px; border-radius: 4px; cursor: pointer;
+      border: 1px dashed var(--border2);
+      transition: color .12s, border-color .12s;
+    }
+    .add-date-chip:hover { color: var(--text2); border-color: var(--border); }
+
+    /* date-picker popup */
+    .date-picker-popup {
+      position: fixed; display: none;
+      background: var(--surface2); border: 1px solid var(--border2);
+      border-radius: 9px; padding: 12px;
+      width: 224px; z-index: 1100;
+      box-shadow: 0 10px 28px rgba(0,0,0,.5);
+    }
+    .date-picker-popup.open { display: block; }
+    /* calendar header */
+    .dp-cal-header {
+      display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;
+    }
+    .dp-cal-title { font-size: 12px; font-weight: 600; color: var(--text); }
+    .dp-nav-btn {
+      background: none; border: none; color: var(--text2); cursor: pointer;
+      padding: 2px 6px; border-radius: 4px; font-size: 15px; line-height: 1;
+      transition: background .1s, color .1s;
+    }
+    .dp-nav-btn:hover { background: var(--surface); color: var(--text); }
+    /* day-of-week labels */
+    .dp-day-labels { display: grid; grid-template-columns: repeat(7, 1fr); margin-bottom: 3px; }
+    .dp-day-lbl    { font-size: 9px; color: var(--text3); text-align: center; padding: 2px 0; }
+    /* calendar grid */
+    .dp-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+    .dp-day {
+      aspect-ratio: 1; display: flex; align-items: center; justify-content: center;
+      font-size: 11px; border-radius: 4px; cursor: pointer; color: var(--text2);
+      transition: background .1s, color .1s;
+    }
+    .dp-day:not(.empty):hover { background: var(--surface); color: var(--text); }
+    .dp-day.empty   { cursor: default; pointer-events: none; }
+    .dp-day.today   { color: var(--accent); font-weight: 700; }
+    .dp-day.selected { background: var(--accent) !important; color: #fff !important; border-radius: 4px; }
+    /* quick buttons */
+    .dp-quick { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 10px; border-top: 1px solid var(--border); padding-top: 9px; }
+    .dp-quick-btn {
+      font-size: 10.5px; font-weight: 600; padding: 3px 8px; border-radius: 5px;
+      background: var(--surface); border: 1px solid var(--border2); color: var(--text2);
+      cursor: pointer; transition: background .1s, color .1s;
+    }
+    .dp-quick-btn:hover { background: var(--border); color: var(--text); }
+    .dp-footer { display: flex; justify-content: flex-end; margin-top: 8px; }
+    .dp-clear-btn {
+      font-size: 11px; font-weight: 600; color: var(--accent); cursor: pointer;
+      background: none; border: none; font-family: inherit; padding: 2px 0;
+    }
+    .dp-clear-btn:hover { opacity: .75; }
 
     .task-actions { display: flex; gap: 4px; margin-left: auto; flex-shrink: 0; }
     .icon-btn {
@@ -812,6 +875,19 @@
 <!-- Pill dropdown (status / priority) -->
 <div class="pill-dropdown" id="pill-dropdown"></div>
 
+<!-- Date picker popup -->
+<div class="date-picker-popup" id="date-picker-popup">
+  <div id="dp-cal"></div>
+  <div class="dp-quick">
+    <button class="dp-quick-btn" id="dp-today">Today</button>
+    <button class="dp-quick-btn" id="dp-tmrw">Tomorrow</button>
+    <button class="dp-quick-btn" id="dp-week">+7 days</button>
+  </div>
+  <div class="dp-footer">
+    <button class="dp-clear-btn" id="dp-clear">Clear date</button>
+  </div>
+</div>
+
 <!-- Add / Edit Modal -->
 <div class="overlay" id="overlay">
   <div class="modal">
@@ -1030,6 +1106,16 @@
           { value:'low',    label:'Low',    color:'#7A7673' },
         ], cur, val => setTaskPriority(id, val));
       }));
+    area.querySelectorAll('.date-edit').forEach(el =>
+      el.addEventListener('click', e => {
+        e.stopPropagation();
+        openDatePicker(el, el.dataset.due, val => setTaskDue(el.dataset.id, val));
+      }));
+    area.querySelectorAll('.date-add').forEach(el =>
+      el.addEventListener('click', e => {
+        e.stopPropagation();
+        openDatePicker(el, null, val => setTaskDue(el.dataset.id, val));
+      }));
     area.querySelectorAll('.task-edit').forEach(el =>
       el.addEventListener('click', e => { e.stopPropagation(); openEdit(el.dataset.id); }));
     area.querySelectorAll('.task-del').forEach(el =>
@@ -1045,7 +1131,8 @@
     const today = new Date().toISOString().slice(0,10);
     const overdue = t.due && status !== 'done' && t.due < today;
     const dueBadge = t.due
-      ? `<span class="due-badge ${overdue ? 'overdue' : ''}">📅 ${t.due}</span>` : '';
+      ? `<span class="due-badge ${overdue ? 'overdue' : ''} date-edit" data-id="${t.id}" data-due="${t.due}">📅 ${t.due}</span>`
+      : `<span class="add-date-chip date-add" data-id="${t.id}">Add Date</span>`;
     const linearChip = t.linear
       ? `<a class="link-chip linear" href="${esc(t.linear)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">
            <svg viewBox="0 0 24 24" fill="currentColor"><rect width="24" height="24" rx="4"/><path fill="rgba(255,255,255,.8)" d="M19.5 3h-15A1.5 1.5 0 003 4.5v15A1.5 1.5 0 004.5 21h15a1.5 1.5 0 001.5-1.5v-15A1.5 1.5 0 0019.5 3zm-5.25 13.5H9.75v-1.5h4.5v1.5zm1.5-3H8.25v-1.5h7.5V13.5zm0-3H8.25V9h7.5v1.5z"/></svg>
@@ -1134,6 +1221,103 @@
     pillDropdownEl.classList.remove('open');
   }
 
+  // ── Date picker popup ──────────────────────────────────────────────────────
+  const datePickerEl = document.getElementById('date-picker-popup');
+  let _dpCallback = null, _dpYear, _dpMonth, _dpSelected;
+
+  function renderDpCalendar() {
+    const todayStr  = new Date().toISOString().slice(0,10);
+    const firstDay  = new Date(_dpYear, _dpMonth, 1);
+    const lastDay   = new Date(_dpYear, _dpMonth + 1, 0);
+    const startDow  = (firstDay.getDay() + 6) % 7; // Mon=0 … Sun=6
+    const monthName = firstDay.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
+    let cells = '';
+    for (let i = 0; i < startDow; i++) cells += `<div class="dp-day empty"></div>`;
+    for (let d = 1; d <= lastDay.getDate(); d++) {
+      const ds  = `${_dpYear}-${String(_dpMonth+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+      const cls = ['dp-day', ds === todayStr ? 'today' : '', ds === _dpSelected ? 'selected' : ''].filter(Boolean).join(' ');
+      cells += `<div class="${cls}" data-date="${ds}">${d}</div>`;
+    }
+
+    const calEl = document.getElementById('dp-cal');
+    calEl.innerHTML = `
+      <div class="dp-cal-header">
+        <button class="dp-nav-btn" id="dp-prev">&#8249;</button>
+        <span class="dp-cal-title">${monthName}</span>
+        <button class="dp-nav-btn" id="dp-next">&#8250;</button>
+      </div>
+      <div class="dp-day-labels">
+        ${['Mo','Tu','We','Th','Fr','Sa','Su'].map(l => `<div class="dp-day-lbl">${l}</div>`).join('')}
+      </div>
+      <div class="dp-cal-grid">${cells}</div>`;
+
+    document.getElementById('dp-prev').addEventListener('click', e => {
+      e.stopPropagation();
+      if (--_dpMonth < 0) { _dpMonth = 11; _dpYear--; }
+      renderDpCalendar();
+    });
+    document.getElementById('dp-next').addEventListener('click', e => {
+      e.stopPropagation();
+      if (++_dpMonth > 11) { _dpMonth = 0; _dpYear++; }
+      renderDpCalendar();
+    });
+    calEl.querySelectorAll('.dp-day:not(.empty)').forEach(el =>
+      el.addEventListener('click', e => { e.stopPropagation(); dpCommit(el.dataset.date); })
+    );
+  }
+
+  function openDatePicker(anchor, currentDate, onSave) {
+    closeDatePicker();
+    _dpCallback = onSave;
+    _dpSelected = currentDate || null;
+    const ref   = currentDate ? new Date(currentDate + 'T12:00:00') : new Date();
+    _dpYear  = ref.getFullYear();
+    _dpMonth = ref.getMonth();
+    renderDpCalendar();
+    datePickerEl.classList.add('open');
+
+    const r  = anchor.getBoundingClientRect();
+    const dw = datePickerEl.offsetWidth;
+    const dh = datePickerEl.offsetHeight;
+    let top  = r.bottom + 5;
+    let left = r.left;
+    if (left + dw > window.innerWidth  - 8) left = window.innerWidth  - dw - 8;
+    if (top  + dh > window.innerHeight - 8) top  = r.top - dh - 5;
+    datePickerEl.style.top  = top  + 'px';
+    datePickerEl.style.left = left + 'px';
+
+    setTimeout(() => document.addEventListener('click', dpOutside, { capture: true, once: true }), 0);
+  }
+
+  function dpOutside(e) {
+    if (!datePickerEl.contains(e.target)) closeDatePicker();
+    else document.addEventListener('click', dpOutside, { capture: true, once: true });
+  }
+
+  function closeDatePicker() {
+    datePickerEl.classList.remove('open');
+    _dpCallback = null;
+  }
+
+  function dpCommit(val) {
+    if (_dpCallback) _dpCallback(val || null);
+    closeDatePicker();
+  }
+
+  document.getElementById('dp-today').addEventListener('click', () => {
+    dpCommit(new Date().toISOString().slice(0,10));
+  });
+  document.getElementById('dp-tmrw').addEventListener('click', () => {
+    const d = new Date(); d.setDate(d.getDate() + 1);
+    dpCommit(d.toISOString().slice(0,10));
+  });
+  document.getElementById('dp-week').addEventListener('click', () => {
+    const d = new Date(); d.setDate(d.getDate() + 7);
+    dpCommit(d.toISOString().slice(0,10));
+  });
+  document.getElementById('dp-clear').addEventListener('click', () => dpCommit(null));
+
   // ── CRUD ───────────────────────────────────────────────────────────────────
   const STATUS_CYCLE = { 'not-started': 'in-progress', 'in-progress': 'done', 'done': 'not-started' };
   const STATUS_TOAST = { 'not-started': 'Marked Not Started', 'in-progress': '▶ In Progress', 'done': '✓ Done' };
@@ -1169,6 +1353,12 @@
     const t = tasks.find(x => x.id === id);
     if (!t || t.priority === val) return;
     t.priority = val;
+    save(); render();
+  }
+  function setTaskDue(id, val) {
+    const t = tasks.find(x => x.id === id);
+    if (!t) return;
+    if (val) t.due = val; else delete t.due;
     save(); render();
   }
   function deleteTask(id) {
